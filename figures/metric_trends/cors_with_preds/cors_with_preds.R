@@ -1,12 +1,13 @@
+# data --------------------------------------------------------------------
 library(tidyverse)
 source('scripts/functions/utilities.R')
 source('scripts/Theme+Settings.R')
 source('scripts/functions/var_names.R')
 
-metric_trends <- read_csv('data/gages/metrics/trends/metrics_trends_window3.csv') %>%
+metric_trends <- read_csv('data/gages/metrics/trends/metrics_trends_window1.csv') %>%
   select(site_no, var, tau, sen, p)
 
-pred_trends <- read_csv('data/gages/predictors/pred_trends_window3.csv') %>%
+pred_trends <- read_csv('data/gages/predictors/pred_trends_window1.csv') %>%
   select(site_no, var, tau, sen, p)
 preds_sel <- c('precip_annual','pet_annual','ppet_annual',
                'precip_jfm','pet_jfm','ppet_jfm',

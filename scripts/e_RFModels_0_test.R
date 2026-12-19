@@ -4,7 +4,7 @@ library(caret)
 source('scripts/functions/utilities.R')
 
 # metrics_sel <- c('Q95', 'Q5', 'HFD_mean', 'FlashinessIndex')
-metrics_sel <- c('FlashinessIndex')
+metrics_sel <- c('Q95')
 
 all_gage_info <- read_csv('data/gages/all_gage_info.csv')
 metrics <- read_csv(paste0('data/gages/metrics/merged/metrics_window1.csv')) %>%

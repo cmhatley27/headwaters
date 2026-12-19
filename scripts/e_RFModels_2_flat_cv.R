@@ -56,7 +56,6 @@ for(m in metrics_sel){
   print(paste('Starting model for metric:',m))
   
   model_name <- m
-  # model_name <- paste0(tolower(m),'_cv5')
   if(!dir.exists(paste0('data/models/',model_name))) dir.create(paste0('data/models/',model_name))
   if(!dir.exists(paste0('data/models/',model_name,'/training'))) dir.create(paste0('data/models/',model_name,'/training'))
   

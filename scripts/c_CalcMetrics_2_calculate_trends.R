@@ -18,8 +18,11 @@ for(i in 1:length(windows)){
   a = 0.05 #significance level for trend detection tests
   thresh = 5 #min number of years needed to calculate trend
   
+  years_sel <- 1982:2023
+  
   #calculate trends and then classify them based on direction & significance
   trends <- metrics %>%
+    filter(wateryear %in% years_sel) %>%
     group_by(site_no, var) %>%
     summarise(across(val, ~trendinator(.x, length_thresh = thresh), .unpack = '{inner}'),
               int = median(val, na.rm = T)-(sen*median(wateryear, na.rm = T))) %>%

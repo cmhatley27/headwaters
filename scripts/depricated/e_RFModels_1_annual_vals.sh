@@ -1,8 +1,8 @@
 #!/bin/bash
 #SBATCH --job-name=q95_w3_emp
 #SBATCH --partition=water
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=24
+#SBATCH --ntasks=24
+#SBATCH --cpus-per-task=1
 #SBATCH --mem-per-cpu=8gb
 
 #SBATCH --output=hw_rf/%x.log

@@ -18,10 +18,13 @@ metrics_sel <- c('Q95', 'Q5', 'HFD_mean', 'FlashinessIndex')
 metrics_labels <- labelinator(metrics_sel, metric_labels)
 
 site_set <- 'hw'
-site_set_name <- 'Mid-Atlantic'
+site_set_name <- 'Headwaters'
 
 metrics <- read_csv('data/gages/metrics/merged/metrics_window1.csv') %>%
   select(site_no, wateryear, all_of(metrics_sel))
+
+connections <- filter(connections, ds_order >= 4)
+
 cn_diff_trends <- tibble()
 for(m in metrics_sel){
   cn_diff_trends_m <- left_join(connections, select(metrics, headwater_id = site_no, wateryear, up_metric = m)) %>%
@@ -41,8 +44,8 @@ for(m in metrics_sel){
 #   filter(type == 'obs') %>%
 #   mutate(diff_sig = p <= 0.05)
 
-cn_dat <- left_join(connections, select(trends, headwater_id = site_no, var, up_sen = sen, up_tau = tau, up_p = p, up_sig = sig_ar2a)) %>%
-  left_join(select(trends, downstream_id = site_no, var, down_sen = sen, down_tau = tau, down_p = p, down_sig = sig_ar2a)) %>%
+cn_dat <- left_join(connections, select(trends, headwater_id = site_no, var, up_sen = sen, up_tau = tau, up_p = p, up_sig = sig_ar)) %>%
+  left_join(select(trends, downstream_id = site_no, var, down_sen = sen, down_tau = tau, down_p = p, down_sig = sig_ar)) %>%
   filter(var %in% metrics_sel) %>%
   mutate(sen_diff = abs(up_sen) - abs(down_sen),
          tau_diff = abs(up_tau) - abs(down_tau)) %>% 
@@ -53,14 +56,16 @@ cn_dat <- left_join(connections, select(trends, headwater_id = site_no, var, up_
   ungroup(.) %>%
   left_join(select(cn_diff_trends, metric, var, connection_id, diff_sen = sen, diff_p = p, diff_sig)) %>%
   mutate(sig_cat = case_when(
-    up_sen >= 0 & down_sen >= 0 & up_sen >= down_sen ~ 'up_pos',
-    up_sen >= 0 & down_sen >= 0 & up_sen < down_sen ~ 'down_pos',
-    up_sen <= 0 & down_sen <= 0 & up_sen <= down_sen ~ 'up_neg',
-    up_sen <= 0 & down_sen <= 0 & up_sen > down_sen ~ 'down_neg',
-    up_sen >= 0 & down_sen <= 0 ~ 'up_pos_opp',
-    up_sen <= 0 & down_sen >= 0 ~ 'up_neg_opp'
+    !diff_sig ~ 'none',
+    up_sen >= 0 & down_sen >= 0 & up_sen >= down_sen & diff_sig ~ 'up_pos',
+    up_sen >= 0 & down_sen >= 0 & up_sen < down_sen & diff_sig ~ 'down_pos',
+    up_sen <= 0 & down_sen <= 0 & up_sen <= down_sen & diff_sig ~ 'up_neg',
+    up_sen <= 0 & down_sen <= 0 & up_sen > down_sen & diff_sig ~ 'down_neg',
+    up_sen >= 0 & down_sen <= 0 & diff_sig ~ 'up_pos_opp',
+    up_sen <= 0 & down_sen >= 0 & diff_sig ~ 'up_neg_opp',
+    .default = 'none'
   ),
-  sig_cat = factor(sig_cat, levels = c('up_neg_opp', 'down_pos', 'up_pos', 'up_neg', 'down_neg', 'up_pos_opp')),
+  sig_cat = factor(sig_cat, levels = c('up_neg_opp', 'down_pos', 'up_pos', 'up_neg', 'down_neg', 'up_pos_opp', 'none')),
   sig_cat_simple = case_when(
     !diff_sig ~ 'none',
     up_sen >= 0 & down_sen >= 0 & abs(up_sen) > abs(down_sen) & diff_sig ~ 'up',
@@ -86,7 +91,7 @@ cn_dat <- st_transform(cn_dat, 5070)
 
 n_sigs <- cn_dat %>%
   group_by(connection_id) %>%
-  summarise(n_sig = sum(diff_sig)) %>%
+  summarise(n_sig = sum(diff_sig, na.rm = T)) %>%
   group_by(n_sig) %>%
   summarise(n_cn = n())
 ggplot(n_sigs, aes(x = n_sig, y = n_cn)) +
@@ -95,12 +100,22 @@ ggplot(n_sigs, aes(x = n_sig, y = n_cn)) +
 percents <- st_drop_geometry(cn_dat) %>%
   group_by(var) %>%
   summarise(n = n(),
-            up = sum(sig_cat_simple == 'up')/n,
-            down = sum(sig_cat_simple == 'down')/n,
-            opposite = sum(sig_cat_simple == 'opposite')/n,
-            total = up+down+opposite) %>%
-  mutate(across(c(up, down, opposite, total), ~round(.x, 2)))
+            up_pos = sum(sig_cat == 'up_pos')/n,
+            up_neg = sum(sig_cat == 'up_neg')/n,
+            down_pos = sum(sig_cat == 'down_pos')/n,
+            down_neg = sum(sig_cat == 'down_neg')/n,
+            up_pos_opp = sum(sig_cat == 'up_pos_opp')/n,
+            up_neg_opp = sum(sig_cat == 'up_neg_opp')/n,
+            up = up_pos+up_neg,
+            down = down_pos+down_neg,
+            opp = up_pos_opp+up_neg_opp,
+            total = up+down+opp) %>%
+  mutate(across(!c(var, n), ~round(.x*100, 3)))
 
+cors <- cn_dat %>%
+  group_by(var) %>%
+  summarise(r = cor(up_sen, down_sen, use = 'pairwise.complete', method = 'pearson'),
+            p = cor(up_sen, down_sen, use = 'pairwise.complete', method = 'spearman'))
 # maps ---------------------------------------------------------------
 
 for(m in metrics_sel){
@@ -108,7 +123,7 @@ for(m in metrics_sel){
     arrange(desc(sig_cat_simple))
   
   ggplot() +
-    geom_sf(data = states) +
+    geom_sf(data = huc2s) +
     geom_sf(data = cn_dat_m,
             # aes(color = sen_diff, shape = diff_sig),
             aes(color = sig_cat_simple, fill = sig_cat_simple, shape = sig_cat_dir),
@@ -123,7 +138,7 @@ for(m in metrics_sel){
     scale_color_manual(values = c('#d73027','#4575b4','purple','grey60'),
                        aesthetics = c('color', 'fill'), guide = NULL) +
     scale_shape_manual(values = c(24,25,19), guide = NULL) +
-    ggtitle(paste(labelinator(m, metric_labels),'Up/Downstream Trend Differences'))
+    ggtitle(paste0(letters[which(metrics_sel == m)], '. ',labelinator(m, metric_labels),' Up-Down Trend Differences'))
   ggsave(paste0('figures/metric_trend_deltas/maps/',m,'_sig_cat.png'),
          width = 80, height = 52.5, units = 'mm',
          dpi = 600)
@@ -239,10 +254,15 @@ for(m in metrics_sel){
   cn_dat_m <- filter(cn_dat, var == m) %>%
     arrange(desc(sig_cat_simple))
   
-  percents <- round(table(cn_dat_m$sig_cat[cn_dat_m$diff_sig])/nrow(cn_dat_m)*100)
-  percents
+  if (m == 'Q95') breaks <- c(-0.05,0,0.05)
+  if (m == 'Q5') breaks <- c(-0.005,0,0.005)
+  if (m == 'HFD_mean') breaks <- c(-1,0,1)
+  if (m == 'FlashinessIndex') breaks <- c(-0.003,0,0.003)
   
-  sen_cor <- round(cor(cn_dat_m$up_sen, cn_dat_m$down_sen, use = 'pairwise.complete'), 3)
+  # percents <- round(table(cn_dat_m$sig_cat[cn_dat_m$diff_sig])/nrow(cn_dat_m)*100)
+  # percents
+  
+  sen_cor <- round(cor(cn_dat_m$up_sen, cn_dat_m$down_sen, use = 'pairwise.complete', method = 'pearson'), 2)
   sen_r2 <- round(r2(cn_dat_m$up_sen, cn_dat_m$down_sen), 3)
   
   ggplot(cn_dat_m, aes(x = up_sen, y = down_sen, text = connection_id, 
@@ -252,29 +272,32 @@ for(m in metrics_sel){
     # geom_abline(slope = -1, alpha = 0.33, lty = 'dashed') +
     geom_vline(xintercept = 0) +
     geom_hline(yintercept = 0) +
-    scale_x_continuous(n.breaks = 4) +
+    scale_x_continuous(breaks = breaks) +
     # scale_color_manual(values = c('black', '#4575b4', '#4575b4', '#d73027', '#d73027',
     #                               '#4575b4', '#4575b4', '#d73027', '#d73027'),
     #                    guide = NULL) +
-    scale_color_manual(values = c('#d73027','#4575b4','purple','grey60'),
+    scale_color_manual(breaks = c('up', 'down', 'opposite', 'none'),
+                       values = c('#d73027','#4575b4','purple','grey60'),
                        labels = c('Up > Down', 'Down > Up',
                                   'Opposite Trends', 'Nonsig. Difference'),
                        name = 'Difference Category', aesthetics = c('color', 'fill')) +
     # scale_shape_manual(values = c(24,25,19), 
     #                    labels = c('Increasing', 'Decreasing', 'Opposite/Nonsig.'),
     #                    name = 'Direction Category') +
-    annotate('text', label = paste('\u03C1:',sen_cor),
-             x = -Inf, y = Inf, hjust = -.1, vjust = 2.5) +
-    xlab('Upstream Sen\'s Slope') +
-    ylab('Downstream Sen\'s Slope') +
-    ggtitle(paste(labelinator(m, metric_labels),'Up/Down Trend Differences')) +
+    # annotate('text', label = list(bquote(italic('r'): ~ .(sen_cor))), parse = T,
+    #          x = Inf, y = -Inf, hjust = 1.1, vjust = -0.6) +
+    xlab('Upstream Theil-Sen Slope') +
+    ylab('Downstream Theil-Sen Slope') +
+    ggtitle(paste0(letters[which(metrics_sel == m)], '. ',labelinator(m, metric_labels))) +
     theme(legend.position = 'none',
           legend.box.spacing = unit(5,'mm'),
           legend.spacing.y = unit(0,'mm'),
           legend.key.spacing.y = unit(-2,'mm'),
-          plot.margin=unit(c(1,21,1,1), "mm"))
+          panel.widths = unit(52,'mm'),
+          panel.heights = unit(52,'mm'))
   ggsave(paste0('figures/metric_trend_deltas/scatters/',m,'_sig_cat.png'),
-         width = 75, height = 52.5, units = 'mm')
+         width = 64, height = 64, units = 'mm', 
+         dpi = 1000)
   #with legend: w:100, h:52.5
   #without legend: w:52.5
 }
@@ -286,11 +309,11 @@ for(m in metrics_sel){
     arrange(desc(sig_cat_simple))
   
   ggplot() +
-    geom_sf(data = states) +
+    geom_sf(data = huc2s) +
     geom_sf(data = cn_dat_m,
             # aes(color = sen_diff, shape = diff_sig),
             aes(color = sig_cat_simple, fill = sig_cat_simple),
-            size = 0.5) +
+            size = 0.4) +
     scale_x_continuous(breaks = NULL) +
     scale_y_continuous(breaks = NULL) +
     # scale_color_gradient2(limits = quantile(cn_dat_m$sen_diff, c(0.01,0.99)),
@@ -301,12 +324,13 @@ for(m in metrics_sel){
     #                       name = '|Sen| Diff') +
     # scale_shape_manual(limits = c(T,F), values = c(19,21), guide = NULL) +
     scale_color_manual(values = c('#d73027','#4575b4','purple','grey60'),
+                       breaks = c('up', 'down', 'opposite', 'none'),
                        aesthetics = c('color', 'fill'), guide = NULL) +
     # scale_shape_manual(values = c(24,25,19), guide = NULL) +
     theme(panel.border = element_blank())
   ggsave(paste0('figures/metric_trend_deltas/maps_mini/',m,'_sig_cat.png'),
-         width = 35, height = 25, units = 'mm',
-         dpi = 600)
+         width = 30, height = 22, units = 'mm',
+         dpi = 1000)
 }
 
 # medium hists --------------------------------------------------------------
@@ -316,6 +340,10 @@ for(m in metrics_sel){
     arrange(abs(tau_diff)) %>%
     mutate(sig_cat_simple  = factor(sig_cat_simple, levels = c('none', 'opposite', 'down', 'up')))
   levels(cn_dat_m$sig_cat_simple) <- c('none', 'opposite', 'down', 'up')
+  if (m == 'Q95') breaks <- c(-0.05,0,0.05)
+  if (m == 'Q5') breaks <- c(-0.005,0,0.005)
+  if (m == 'HFD_mean') breaks <- c(-1,0,1)
+  if (m == 'FlashinessIndex') breaks <- c(-0.003,0,0.003)
   
   ggplot(cn_dat_m, aes(x = sen_diff, fill = sig_cat_simple)) +
     geom_histogram(color = 'black',
@@ -323,21 +351,52 @@ for(m in metrics_sel){
                    boundary = 0,
                    linewidth = 0.15) +
     geom_vline(xintercept = 0, linewidth = 0.5) +
-    scale_x_continuous(n.breaks = 4) +
+    scale_x_continuous(breaks = breaks) +
     # scale_fill_manual(values = c('grey90', '#4575b4', '#d73027'),
     #                   guide = NULL) +
     scale_fill_manual(values = c( 'grey90', 'purple', '#4575b4','#d73027'),
+                      breaks = c('none', 'opposite', 'down', 'up'),
                       guide = NULL) +
-    xlab('|Sen\'s Slope| Diff.\n(Upstream-Downstream)') +
+    xlab('|Theil-Sen| Diff.') +
     ylab(NULL) +
     theme(axis.text = element_text(size = rel(0.9)),
-          plot.margin = margin(l = 1),
+          plot.margin = margin(l = 1,r = 3, t = 1.5),
           panel.border = element_blank(),
           axis.line = element_line(color = 'black', linewidth = 0.25),
           plot.background = element_rect(fill = fill_alpha('white',0), color = alpha('white',0)),
           panel.background = element_rect(fill = fill_alpha('white',0)))
 
   ggsave(paste0('figures/metric_trend_deltas/hists_medium/',m,'.png'),
-         width = 35, height = 25, units = 'mm',
-         dpi = 600)
+         width = 30, height = 21, units = 'mm',
+         dpi = 1000)
 }
+
+
+# empty scatter -----------------------------------------------------------
+m <- 'Q5'
+cn_dat_m <- filter(cn_dat, var == m) %>%
+  arrange(desc(sig_cat_simple))
+
+if (m == 'Q95') breaks <- c(-0.05,0,0.05)
+if (m == 'Q5') breaks <- c(-0.005,0,0.005)
+if (m == 'HFD_mean') breaks <- c(-1,0,1)
+if (m == 'FlashinessIndex') breaks <- c(-0.003,0,0.003)
+lims <- 1.1*breaks[c(1,3)]
+# percents <- round(table(cn_dat_m$sig_cat[cn_dat_m$diff_sig])/nrow(cn_dat_m)*100)
+# percents
+
+ggplot(cn_dat_m, aes(x = up_sen, y = down_sen, color = diff_sig)) +
+  geom_point(size = 1.5, alpha = 1) +
+  geom_abline(slope = 1) +
+  geom_vline(xintercept = 0) +
+  geom_hline(yintercept = 0) +
+  scale_x_continuous(breaks = breaks, limits = lims)+
+  scale_y_continuous(breaks = breaks, limits = lims) +
+  scale_color_manual(guide = NULL, values = c('grey70', 'black')) +
+  ggtitle(labelinator(m, metric_labels)) +
+  xlab('Upstream Trend') +
+  ylab('Downstream Trend') +
+  theme(text = element_text(size = 16))
+ggsave(paste0('figures/metric_trend_deltas/scatters_simple/',m,'.png'),
+       width = 3.25, height = 3.25, units = 'in', 
+       dpi = 1000)

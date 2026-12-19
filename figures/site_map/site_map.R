@@ -8,7 +8,7 @@ source('scripts/functions/utilities.R')
 source('scripts/functions/var_names.R')
 source('scripts/functions/load_gages.R')
 source('scripts/functions/load_states.R')
-
+source('scripts/functions/site_sets.R')
 
 # calculate aridity index -------------------------------------------------
 start_year <- 1981
@@ -53,12 +53,18 @@ ppet_trends <- app(ppet_comb, get_sen)
 writeRaster(ppet_trends, 'data/rasters/gridmet/ppet_trends.tif',
             overwrite = T)
 
-
 # make map ----------------------------------------------------------------
 ppet_trends <- rast('data/rasters/gridmet/ppet_trends.tif') %>%
   terra::project('epsg:5070') %>%
   terra::trim(.)
 lims <- as.numeric(global(ppet_trends, quantile,  probs = c(0.025,0.975), na.rm = T))
+
+elev <- rast('data/rasters/gridmet_elev.nc') %>%
+  terra::project('epsg:5070') %>%
+  terra::crop(vect(states)) %>%
+  mask(vect(states)) %>%
+  trim(.)
+lims <- c(flatten(global(elev, 'min', na.rm = T)), flatten(global(elev, 'max', na.rm = T)))
 
 hw_gages <- filter(all_gage_info, order <= 3) %>%
   mutate(cn = site_no %in% connections$headwater_id) %>%
@@ -67,29 +73,39 @@ st_crs(hw_gages) <- 4326
 hw_gages <- st_transform(hw_gages, 5070)
 
 ggplot() +
-  geom_spatraster(data = ppet_trends) +
-  geom_sf(data = states, fill = NA) +
-  geom_sf(data = hw_gages, aes(shape = cn), size = 1.4, fill = NA, stroke = 0.35) +
-  scale_shape_manual(limits = c(T, F), labels = c('Yes', 'No'), name = 'Downstream\nConnection?',
-                     values = c(16,21)) +
+  geom_spatraster(data = elev) +
+  geom_sf(data = huc2s, fill = NA, size = 0.2) +
+  #points that are filled based on ds connection
+  # geom_sf(data = hw_gages, aes(shape = cn), size = 1.4, fill = NA, stroke = 0.35) +
+  # scale_shape_manual(limits = c(T, F), labels = c('Yes', 'No'), name = 'Downstream\nConnection?',
+  #                    values = c(16,21), guide = NULL) +
+  #all hw filled
+  geom_sf(data = hw_gages, size = 1, fill = NA, stroke = 0.35) +
+  #only ds connections
+  geom_sf(data = filter(hw_gages, cn == T), size = 2, fill = NA, stroke = 0.35, shape = 17, color = 'blue') +
   scale_x_continuous(breaks = NULL) +
   scale_y_continuous(breaks = NULL) +
-  scale_fill_gradient2(limits = lims,
-                       oob = scales::squish,
-                        # high = 'blue',
-                        high = "#4575b4",
-                        mid = "grey90",
-                        low = "#d73027",
-                        # low = 'red',
-                        name = 'Annual P/PET\nSen\'s Slope',
-                       na.value = NA) +
+  #scale for elevation
+  scale_fill_hypso_tint_c(palette = 'wiki-2.0',
+                          name = 'Elevation\n[m.a.s.l.]',
+                          limits = c(-80,3900)) +
+  #scale for ppet trends
+  # scale_fill_gradient2(limits = lims,
+  #                      oob = scales::squish,
+  #                       # high = 'blue',
+  #                       high = "#4575b4",
+  #                       mid = "grey90",
+  #                       low = "#d73027",
+  #                       # low = 'red',
+  #                       name = 'Annual P/PET\nTheil-Sen Slope',
+  #                      na.value = NA) +
   theme(panel.border = element_blank(),
         legend.position = 'right',
         legend.box.spacing = unit(-2,'mm'),
         legend.key.height = unit(7, 'mm'),
         legend.key.width = unit(3, 'mm'))
-ggsave('figures/site_map/conus_ppet.png',
-       height = 90, width = 160, units = 'mm')
+ggsave('figures/site_map/conus_elev_cnhighlight.png',
+       height = 90, width = 160, units = 'mm', dpi = 1000)
 
 
 # hist by order -----------------------------------------------------------
@@ -100,51 +116,10 @@ st_crs(hw_gages) <- 4326
 hw_gages <- st_transform(hw_gages, 5070)
 
 ggplot(hw_gages, aes(x = factor(order))) +
-  geom_bar(width = 0.5, color= 'black', linewidth = 0.25) +
+  geom_bar(width = 0.5, linewidth = 0.25) +
   xlab('Stream Order') +
   ylab('Count') +
   theme(panel.border = element_blank(),
         axis.line = element_line(linewidth = 0.25))
 ggsave('figures/site_map/order_bars.png',
-       height = 22.5, width = 50, units = 'mm')
-
-
-# land cover classes ------------------------------------------------------
-lc <- read_csv('data/gages/predictors/pred_timeseries_window3.csv') %>%
-  filter(site_no %in% all_gage_info$site_no[all_gage_info$order <= 3]) %>%
-  group_by(site_no) %>%
-  summarize(across(c(developed, ag, forest, grass), ~mean(.x, na.rm = T))) %>%
-  pivot_longer(!site_no, names_to = 'class', values_to = 'pct') %>%
-  group_by(class) %>%
-  mutate(p = cume_dist(pct),
-         class = factor(class, levels = c('developed', 'ag', 'forest', 'grass'),
-                        labels = c('Developed', 'Agriculture', 'Forest', 'Grassland')))
-
-ggplot(lc, aes(x = pct)) +
-  geom_histogram() +
-  ylab('Count') +
-  xlab('% Coverage') +
-  facet_wrap(vars(class))
-
-lc_class <- group_by(lc, site_no) %>%
-  summarise(class = class[pct == max(pct)]) %>%
-  left_join(select(all_gage_info, site_no, ref)) %>%
-  mutate(ref = factor(ref,
-                      levels = c('Ref', 'Non-ref'),
-                      labels = c('Yes', 'No')))
-
-ggplot(lc_class, aes(x = class, alpha = ref)) +
-  geom_bar(color = 'black') +
-  xlab(NULL) +
-  ylab('Count') +
-  scale_alpha_discrete(name = 'Reference\nGage?') +
-  theme(panel.border = element_blank(),
-        axis.line = element_line(linewidth = 0.25),
-        # legend.text = element_text(size = rel(0.8)),
-        legend.key.size = unit(3,'mm'),
-        legend.position = 'right')
-ggsave('figures/site_map/lc_bars.png',
-       height = 50, width = 100, units = 'mm')
-
-table(lc_class$ref)
-table(lc_class$class)/nrow(lc_class)
+       height = 22.5, width = 50, units = 'mm', dpi = 1000)

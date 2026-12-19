@@ -8,9 +8,32 @@ source('scripts/functions/load_states.R')
 
 metrics_sel <- c('Q95', 'Q5', 'HFD_mean', 'FlashinessIndex')
 site_set <- 'hw'
-site_set_name <- 'Mid-Atlantic'
+site_set_name <- 'All'
 
-model_names <- paste0(tolower(metrics_sel),'_annual_w3_emp')
+metrics <- read_csv('data/gages/metrics/merged/metrics_window1.csv') %>%
+  select(site_no, wateryear, all_of(metrics_sel))
+
+connections <- filter(connections, ds_order >= 4)
+
+connection_trends <- tibble()
+for(m in metrics_sel){
+  connection_trends_m <- left_join(connections, select(metrics, headwater_id = site_no, wateryear, up_metric = m)) %>%
+    left_join(select(metrics, downstream_id = site_no, wateryear, down_metric = m)) %>%
+    mutate(metric_diff = up_metric-down_metric) %>%
+    group_by(connection_id, headwater_id, downstream_id) %>%
+    summarize(across(metric_diff, ~trendinator(.x), .unpack = '{inner}'),
+              int = median(metric_diff, na.rm = T) - (sen*median(wateryear))) %>%
+    mutate(metric = m, var = metric) %>%
+    select(metric, connection_id, headwater_id, downstream_id, var, tau, sen, p, int) %>%
+    mutate(type = 'obs',
+           diff_sig = p <= 0.05)
+  connection_trends <- rbind(connection_trends, connection_trends_m)
+}
+connection_trends <- ungroup(connection_trends) %>%
+  select(metric, connection_id, metric_diff_p = p)
+
+model_names <- metrics_sel
+# model_names <- paste0(tolower(metrics_sel),'_annual_w3_emp')
 model_dirs <- paste0('data/models/',model_names,'/')
 
 metric_trends <- read_csv(paste0(model_dirs,'trends.csv')) %>%
@@ -22,12 +45,17 @@ shap_trends <- read_csv(paste0(model_dirs,'trends.csv')) %>%
 pred_trends <- read_csv(paste0(model_dirs,'trends.csv')) %>%
   filter(type == 'obs' & var %nin% metrics_sel) %>%
   select(metric, site_no, var, sen)
-self_lms <- read_csv(paste0(model_dirs,'lms.csv')) %>%
-  filter(type == 'self') %>%
-  select(metric, site_no, var, lm_b, lm_r2)
-connection_trends <- read_csv(paste0(model_dirs,'connection_difference_trends.csv')) %>%
-  filter(type == 'obs') %>%
-  select(metric, connection_id, metric_diff_p = p)
+static_preds_sel <- c('drainage_area', 'elev', 'slope', 'twi',
+                      'dist_index', 'water_use_mean', 'tile_pct', 'dam_storage',
+                      'soil_perm', 'soil_depth', 'age')
+static_preds <- read_csv('data/gages/predictors/pred_statics.csv') %>%
+  filter(var %in% static_preds_sel)
+# self_lms <- read_csv(paste0(model_dirs,'lms.csv')) %>%
+#   filter(type == 'self') %>%
+#   select(metric, site_no, var, lm_b, lm_r2)
+# connection_trends <- read_csv(paste0(model_dirs,'connection_difference_trends.csv')) %>%
+#   filter(type == 'obs') %>%
+#   select(metric, connection_id, metric_diff_p = p)
 
 
 cn_trend_diffs <- left_join(connections, rename(shap_trends, headwater_id = site_no, up_shap = sen)) %>%
@@ -36,8 +64,10 @@ cn_trend_diffs <- left_join(connections, rename(shap_trends, headwater_id = site
   left_join(rename(pred_trends, downstream_id = site_no, down_pred = sen)) %>%
   left_join(rename(metric_trends, headwater_id = site_no, up_metric = sen, up_metric_p = p)) %>%
   left_join(rename(metric_trends, downstream_id = site_no, down_metric = sen, down_metric_p = p)) %>%
-  left_join(rename(self_lms, headwater_id = site_no, up_lm = lm_b, up_lm_r2 = lm_r2)) %>%
-  left_join(rename(self_lms, downstream_id = site_no, down_lm = lm_b, down_lm_r2 = lm_r2)) %>%
+  left_join(rename(static_preds, headwater_id = site_no, up_static = val)) %>%
+  left_join(rename(static_preds, downstream_id = site_no, down_static = val)) %>%
+  # left_join(rename(self_lms, headwater_id = site_no, up_lm = lm_b, up_lm_r2 = lm_r2)) %>%
+  # left_join(rename(self_lms, downstream_id = site_no, down_lm = lm_b, down_lm_r2 = lm_r2)) %>%
   mutate(var_name = labelinator(var, pred_labels),
          var_cat = factor(labelinator(var, pred_cats), levels = names(pred_cat_colors)),
          shap_diff = up_shap - down_shap,
@@ -49,16 +79,17 @@ cn_trend_diffs <- left_join(connections, rename(shap_trends, headwater_id = site
          metric_diff = up_metric - down_metric,
          abs_metric_diff = abs(up_metric) - abs(down_metric),
          metric_diff_pct = abs(up_metric-down_metric)/abs(up_metric),
-         lm_rat = up_lm/down_lm,
-         lm_diff = abs(up_lm) - abs(down_lm),
-         lm_diff_pct = abs(up_lm - down_lm)/abs(up_lm)) %>%
+         static_diff = up_static-down_static) %>%
+         # lm_rat = up_lm/down_lm,
+         # lm_diff = abs(up_lm) - abs(down_lm),
+         # lm_diff_pct = abs(up_lm - down_lm)/abs(up_lm)) %>%
   left_join(connection_trends) %>%
   filter(!is.na(up_metric), !is.na(down_metric)) %>%
   group_by(metric) %>%
   filter(abs(up_metric) <= quantile(abs(up_metric[var == 'ag']), 0.99, na.rm = T),
          abs(down_metric) <= quantile(abs(down_metric[var == 'ag']), 0.99, na.rm = T)) %>%
   mutate(
-    diff_sig = metric_diff_p <= 0.1,
+    diff_sig = metric_diff_p <= 0.05,
     sig_cat = case_when(
       up_metric >= 0 & down_metric >= 0 & up_metric >= down_metric ~ 'up_pos',
       up_metric >= 0 & down_metric >= 0 & up_metric < down_metric ~ 'down_pos',
@@ -123,6 +154,84 @@ var1_dat <- cn_trend_diffs %>%
 st_crs(var1_dat) <- 4326
 var1_dat <- st_transform(var1_dat,5070)
 
+var1_pcts <- var1_dat %>%
+  st_drop_geometry(.) %>%
+  group_by(metric, var1_cat) %>%
+  summarise(n = n()) %>%
+  group_by(metric) %>%
+  mutate(total = sum(n),
+         pct = n/total)
+
+
+#beeswarms ----------------------------------------------------------
+library(ggbeeswarm)
+library(ggnewscale)
+for(m in metrics_sel){
+  cn_trend_diffs_m <- filter(cn_trend_diffs, metric == m)
+  # counts <- table(select(var1_dat_m, sig_cat, var1_cat))
+  
+  var_order <- cn_trend_diffs_m %>%
+    group_by(metric, var_name) %>%
+    summarise(mean_shap_diff = mean(abs(shap_diff))) %>%
+    arrange(desc(mean_shap_diff))
+  
+  swarm_dat <- cn_trend_diffs_m %>%
+    mutate(var_name = factor(var_name, levels = rev(var_order$var_name))) %>%
+    group_by(var) %>%
+    mutate(pred_diff = ifelse(is.na(pred_diff) & var %nin% static_preds_sel, 0, pred_diff)) %>%
+    mutate(shap_trend_diff = ifelse(!is.na(pred_diff), shap_diff, NA),
+           shap_static_diff = ifelse(!is.na(static_diff), shap_diff, NA)) %>%
+    mutate(abs_pred_diff_scale = scale(abs_pred_diff, center = F)[,1],
+           static_diff_scale = scale(static_diff, center = F)[,1]) %>%
+    arrange(abs(abs_pred_diff_scale), abs(static_diff_scale), by.group = T)
+  
+  pred_scale_lims <- quantile(swarm_dat$abs_pred_diff_scale, c(0.05,0.95), na.rm = T)
+  static_scale_lims <- quantile(swarm_dat$static_diff_scale, c(0.05,0.95), na.rm = T)
+  
+  ggplot(swarm_dat, aes(y = var_name)) +
+    geom_vline(xintercept = 0) +
+    geom_hline(aes(yintercept = var_name), alpha = 0.15) +
+    geom_quasirandom(aes(x = shap_trend_diff, color = abs_pred_diff_scale), width = 0.2, size = 1) +
+    scale_x_continuous(limits = quantile(swarm_dat$abs_shap_diff, c(0.01,0.99)),
+                       n.breaks = 4) +
+    scale_color_gradient2(guide = 'none',
+                          limits = pred_scale_lims,
+                          oob = scales::squish,
+                          # high = 'blue',
+                          high = "#d73027",
+                          mid = "#ffffcf",
+                          low = "#4575b4",
+                          # low = 'red',
+                          name = 'Time Series Var.\n|Trend Diff|\n(U.S. - D.S.)',
+                          breaks = c(pred_scale_lims[1]+0.25,0,pred_scale_lims[2]-0.25), labels = c('D.S.\nHigher', 'Equal', 'U.S.\nHigher')) +
+    new_scale_color() +
+    geom_quasirandom(aes(x = shap_static_diff, color = static_diff_scale), width = 0.2, size = 1) +
+    scale_color_gradient2(guide = 'none',
+                          limits = static_scale_lims,
+                          oob = scales::squish,
+                          high = "#076769",
+                          mid = "#ffffcf",
+                          low = "#9c4512",
+                          name = 'Static Var. Diff\n(U.S. - D.S.)',
+                          breaks = c(static_scale_lims[1]+0.25,0,static_scale_lims[2]-0.25), labels = c('D.S.\nHigher','Equal','U.S.\nHigher')) +
+    ylab(NULL) +
+    xlab('\u0394|Shapley Trend| (U.S. - D.S.)') +
+    ggtitle(paste0(labelinator(m), ' in ',site_set_name)) +
+    theme(axis.text = element_text(size = rel(0.8)),
+          legend.position = 'right',
+          legend.box.spacing = unit(2,'mm'),
+          legend.key.height = unit(7, 'mm'),
+          legend.key.width = unit(3, 'mm'))
+  ggsave(paste0('figures/shap_trend_deltas/beeswarms/',m,'/',site_set,'.png'), 
+         height = 110, width = 70, units = 'mm')
+
+}
+
+# ggplot(filter(swarm_dat, var %in% static_preds_sel), aes(x = static_diff_scale)) +
+#   geom_histogram() +
+#   xlim(c(pred_scale_lims[1], pred_scale_lims[2])) +
+#   facet_wrap(vars(var))
+
 # maps --------------------------------------------------------------------
 
 for(m in metrics_sel){
@@ -130,18 +239,18 @@ for(m in metrics_sel){
     arrange(diff_sig)
   
   ggplot() +
-    geom_sf(data = states) +
+    geom_sf(data = huc2s) +
     geom_sf(data = var1_dat_m, aes(color = var1_cat, shape = diff_sig),
             size = 1, fill = NA) +
     scale_x_continuous(breaks = NULL) +
     scale_y_continuous(breaks = NULL) +
     scale_color_discrete(limits = names(pred_cat_colors), name = 'Category', guide = NULL) +
     scale_shape_manual(limits = c(T,F), values = c(19,21), guide = NULL) +
-    ggtitle(paste(labelinator(m, metric_labels),'Up/Down Difference Drivers')) +
+    ggtitle(paste0(letters[which(metrics_sel == m)],'. ', labelinator(m, metric_labels))) +
     theme(panel.border = element_blank())
   ggsave(paste0('figures/shap_trend_deltas/var1_maps/',m,'.png'), 
          width = 76, height = 52.5, units = 'mm',
-         dpi = 600)
+         dpi = 1000)
   
 }
 
@@ -172,7 +281,7 @@ for(m in metrics_sel){
   ggplot(filter(plot_dat_m), aes(x = var1_cat, fill = var1_cat, alpha = diff_sig)) +
     geom_bar(color = 'black') +
     scale_x_discrete(limits = names(pred_cat_colors)) +
-    scale_y_continuous(n.breaks = 4) +
+    scale_y_continuous(n.breaks = 4, transform = 'identity') +
     scale_fill_discrete(limits = names(pred_cat_colors), guide = NULL) +
     scale_alpha_manual(limits = c(F,T), labels = c('Non-sig.', 'Sig.'), values = c(0.5, 1), na.value = 0.3, 
                        name = 'Metric Trend\nSignificance', guide = NULL) +
@@ -183,7 +292,8 @@ for(m in metrics_sel){
           axis.text = element_text(size = rel(0.8)),
           axis.text.x = element_text(angle = 45, hjust = 1))
   ggsave(paste0('figures/shap_trend_deltas/var1_bars_mini/',m,'.png'), 
-         height = 25, width = 32, units = 'mm')
+         height = 25, width = 32, units = 'mm',
+         dpi = 1000)
 }
 
 
@@ -196,14 +306,37 @@ for(m in metrics_sel){
   ggplot(filter(imp_dat_m), aes(y = var_name, x = mean_shap_diff, fill = var_cat)) +
     geom_col(color = 'black', linewidth = 0.15) +
     # geom_errorbar(aes(xmin = mean_sen, xmax = max_sen)) +
-    ylab('') +
-    xlab('Mean |\u0394SHAP trend|') +
-    scale_x_continuous(n.breaks = 4) +
+    ylab(NULL) +
+    scale_x_continuous(name = 'Mean |\u0394Shapley trend| (U.S. - D.S.)', n.breaks = 3) +
     scale_fill_discrete(name = 'Category', limits = names(pred_cat_colors), guide = NULL) +
-    ggtitle(paste(labelinator(m), 'Global \u0394 Imp.')) +
+    # ggtitle(paste0(letters[which(metrics_sel == m)],'. ', labelinator(m, metric_labels))) +
+    ggtitle(labelinator(m, metric_labels))
     theme(axis.text = element_text(size = rel(0.8)))
-  ggsave(paste0('figures/shap_trend_deltas/global_imp/',m,'.png'), 
-         height = 75, width = 65, units = 'mm')
+  ggsave(paste0('figures/shap_trend_deltas/global_imp/',site_set,'/',m,'.png'), 
+         height = 90, width = 70, units = 'mm', dpi = 1200)
+}
+
+
+
+# global imp top10 --------------------------------------------------------
+for(m in metrics_sel){
+  imp_dat_m <- filter(imp_dat, metric == m) %>%
+    mutate(var_name = fct_reorder(var_name, mean_shap_diff)) %>%
+    arrange(desc(mean_shap_diff))
+  
+  #SHAP TREND BARS with colored CATEGORIES
+  ggplot(imp_dat_m[1:10,], aes(y = var_name, x = mean_shap_diff, fill = var_cat)) +
+    geom_col(color = 'black', linewidth = 0.15) +
+    # geom_errorbar(aes(xmin = mean_sen, xmax = max_sen)) +
+    ylab(NULL) +
+    scale_x_continuous(name = 'Mean |\u0394SHAP trend|', n.breaks = 2) +
+    scale_fill_discrete(name = 'Category', limits = names(pred_cat_colors), guide = NULL) +
+    # ggtitle(paste0(letters[which(metrics_sel == m)],'. ', labelinator(m, metric_labels))) +
+    ggtitle(labelinator(m, metric_labels)) +
+  theme(text = element_text(size = 16),
+        axis.text = element_text(size = rel(0.8)))
+  ggsave(paste0('figures/shap_trend_deltas/global_imp10/',m,'.png'), 
+         height = 3, width = 3.5, units = 'in', dpi = 1200)
 }
 
 
@@ -488,62 +621,6 @@ ggplot(filter(dat_m_cats, diff_sig, sig_cat_simple %in% c('down', 'up')), aes(x 
   
 
 }
-
-
-
-# mini beeswarms ----------------------------------------------------------
-library(ggbeeswarm)
-for(m in metrics_sel){
-  cn_trend_diffs_m <- filter(cn_trend_diffs, metric == m)
-  # counts <- table(select(var1_dat_m, sig_cat, var1_cat))
-  
-  for(cat in unique(cn_trend_diffs_m$sig_cat)){
-    cn_trend_diffs_m_cat <- filter(cn_trend_diffs_m) %>%
-      group_by(var) %>%
-      mutate(abs_pred_diff_scale = scale(abs_pred_diff, center = F)[,1]) %>%
-      ungroup(.)
-    
-    var_order <- cn_trend_diffs_m_cat %>%
-      group_by(metric, var_name) %>%
-      summarise(median_shap_diff = median(abs(shap_diff))) %>%
-      arrange(desc(median_shap_diff))
-
-    swarm_dat <- cn_trend_diffs_m_cat %>%
-      mutate(var_name = factor(var_name, levels = rev(var_order$var_name))) %>%
-      filter(var_name %in% var_order$var_name[1:16]) %>%
-      group_by(var) %>%
-      arrange(abs(abs_pred_diff_scale), by.group = T)
-    
-    pred_scale_lims <- quantile(swarm_dat$abs_pred_diff_scale, c(0.05,0.95), na.rm = T)
-    
-    ggplot(filter(swarm_dat), aes(x = shap_diff, y = var_name, color = abs_pred_diff_scale)) +
-      geom_vline(xintercept = 0) +
-      geom_hline(aes(yintercept = var_name), alpha = 0.15) +
-      geom_quasirandom(width = 0.2, size = 1) +
-      scale_x_continuous(limits = quantile(swarm_dat$abs_shap_diff, c(0.01,0.99)),
-                         n.breaks = 4) +
-      scale_color_gradient2(limits = pred_scale_lims,
-                            oob = scales::squish,
-                            # high = 'blue',
-                            high = "#d73027",
-                            mid = "#ffffcf",
-                            low = "#4575b4",
-                            # low = 'red',
-                            name = '\u0394|Var Trend|',
-                            breaks = c(pred_scale_lims[1]+0.25,0,pred_scale_lims[2]-0.25), labels = c('Neg', '0', 'Pos')) +
-      ylab(NULL) +
-      xlab('\u0394|SHAP Trend|') +
-      ggtitle(paste0(labelinator(m), ' Diff Var Imp.')) +
-      theme(axis.text = element_text(size = rel(0.8)),
-            legend.position = 'right',
-            legend.box.spacing = unit(2,'mm'),
-            legend.key.height = unit(7, 'mm'),
-            legend.key.width = unit(3, 'mm'))
-    ggsave(paste0('figures/shap_trend_deltas/beeswarms/cats/',m,'_',cat,'.png'), 
-           height = 55, width = 70, units = 'mm')
-  }
-}
-
 
 
 # tictactoe -----------------------------------------------------------------

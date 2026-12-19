@@ -4,10 +4,9 @@ source('scripts/functions/utilities.R')
 source('scripts/functions/var_names.R')
 source('scripts/functions/load_gages.R')
 
-metric_sel <- 'Q95'
+metric_sel <- 'FlashinessIndex'
 
-model_name <- paste0(tolower(metric_sel),'_annual_w3_emp')
-model_dir <- paste0('data/models/',model_name,'/')
+model_dir <- paste0('data/models/',metric_sel,'/')
 
 #Indiana ag/precip Q95 example: '05536255'
 #Long Island Flashiness example: '01311500'
@@ -19,7 +18,7 @@ model_dir <- paste0('data/models/',model_name,'/')
 #Snow in the desert for Flashiness? '09430600', '09497980'
 #Bull Run Reservoir for flashiness '14140000'
 #elevation-PET interactions for Q95 '12330000', 08377900
-sites_sel <- '05536255'
+sites_sel <- '08072730'
 
 predictions <- read_csv(paste0(model_dir,'predictions.csv')) %>%
   filter(site_no %in% sites_sel)
@@ -109,7 +108,7 @@ ggplot(filter(shaps, var %in% pred_sel), aes(x = val, y = shap, color = wateryea
 
 shaps_w <- pivot_wider(shaps, id_cols = c(metric, site_no, wateryear), names_from = var, values_from = c(shap, val))
 
-ggplot(shaps_w, aes(x = val_pet_annual, y = shap_soil_perm)) +
+ggplot(shaps_w, aes(x = val_precip_jas, y = shap_soil_perm)) +
   geom_smooth(method = 'lm', se = F, lty = 'dashed', color = 'black') +
   geom_point() +
   ylab(paste(labelinator('soil_perm', pred_labels), 'SHAP')) +
@@ -120,11 +119,11 @@ ggsave(paste0('figures/example_timeseries/',metric_sel,'/site_',sites_sel[1],'/s
 
 # connection dual timeseries ----------------------------------------------
 
-metric_sel <- 'Q95'
+metric_sel <- 'FlashinessIndex'
 
-model_name <- paste0(tolower(metric_sel),'_annual_w3_emp')
+model_name <- paste0(tolower(metric_sel))
 model_dir <- paste0('data/models/',model_name,'/')
-connection_sel <- 116
+connection_sel <- 169
 
 #flashiness drainage area - 193, 169, 129, 130, 131
 
@@ -190,7 +189,6 @@ ggplot(filter(shaps, var %in% pred_sel), aes(x = wateryear, y = shap, color = ga
   ggtitle(paste('SHAPs at connection',connection_sel))
 # ggsave(paste0('figures/example_timeseries/',metric_sel,'/connection_',connection_sel,'/shaps.png'),
 #        height = 7, width = 8, units = 'in')
-
 
 #all shap trend diffs
 shap_trend_diffs <- filter(trends, type == 'shap') %>%

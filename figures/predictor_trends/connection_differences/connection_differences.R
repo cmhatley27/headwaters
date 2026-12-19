@@ -3,9 +3,9 @@ source('scripts/functions/load_gages.R')
 source('scripts/functions/utilities.R')
 source('scripts/functions/var_names.R')
 
-preds_sel <- c('precip_annual','developed', 'precip_amj','ag', 'precip_ond','forest')
+preds_sel <- c('precip_annual','developed', 'pet_annual','ag', 'swe_annual','forest')
 
-pred_trends <- read_csv('data/gages/predictors/pred_trends_window3.csv') %>%
+pred_trends <- read_csv('data/gages/predictors/pred_trends_window1.csv') %>%
   select(site_no, var, sen)
 
 cn_trends <- left_join(connections, rename(pred_trends, headwater_id = site_no, up = sen)) %>%
@@ -15,7 +15,7 @@ cn_trends <- left_join(connections, rename(pred_trends, headwater_id = site_no, 
 
 cors <- cn_trends %>%
   group_by(var_name) %>%
-  summarise(cor = cor(up,down, use = 'pairwise.complete'))
+  summarise(cor = cor(up,down, use = 'pairwise.complete', method = 'pearson'))
 
 ggplot(filter(cn_trends, var %in% preds_sel), aes(x = up, y = down)) +
   geom_abline(slope = 1) +

@@ -1,45 +1,59 @@
+# data --------------------------------------------------------------------
 library(tidyverse)
 source('./scripts/functions/utilities.R')
 source('./scripts/functions/load_states.R')
 source('scripts/functions/var_names.R')
 source('scripts/functions/load_gages.R')
 
-trends <- read_csv(paste0('./data/gages/predictors/pred_trends_window3.csv'))
+trends <- read_csv(paste0('./data/gages/predictors/pred_trends_window1.csv'))
 
 sites_sel <- all_gage_info$site_no[all_gage_info$order <= 3]
 site_label <- 'hw'
 
-preds_sel <- unique(trends$var)
+# preds_sel <- unique(trends$var)
 preds_sel <- c('ag', 'developed', 'grass', 'forest')
 
 plot_dat <- filter(trends, site_no %in% sites_sel, var %in% preds_sel) %>%
   left_join(select(all_gage_info, site_no, lat, lon)) %>%
   filter(!is.na(sen)) %>%
-  mutate(sig = factor(sig_ar2a, levels = c('none', 'pos', 'neg'))) %>%
+  mutate(sig = factor(sig_ar, levels = c('none', 'pos', 'neg'))) %>%
   st_as_sf(., coords = c('lon', 'lat'))
 st_crs(plot_dat) <- 4326
 plot_dat <- st_transform(plot_dat, 5070)
 
+percents <- st_drop_geometry(plot_dat) %>%
+  group_by(var) %>%
+  summarise(n = n(),
+            pos = sum(sig == 'pos')/n,
+            neg = sum(sig == 'neg')/n,
+            total = pos+neg) %>%
+  mutate(across(c(pos, neg, total), ~round(.x, 2)))
+
 # make plots --------------------------------------------------------------
 for(m in preds_sel){
   plot_dat_m <- filter(plot_dat, var == m) %>%
-    arrange(abs(tau))
+    arrange(abs(sen))
+  scale_lims <- st_drop_geometry(plot_dat) %>%
+    group_by(var) %>%
+    summarise(lim1 = quantile(sen, 0.01),
+              lim2 = quantile(sen, 0.99)) %>%
+    filter(var == m)
   
   ggplot() +
     geom_sf(data = states) +
     geom_sf(data = plot_dat_m,
-            aes(color = sen, shape = p <= 0.1),
+            aes(color = sen, shape = sig !='none'),
             fill = NA, size = 1.5) +
     scale_x_continuous(breaks = NULL) +
     scale_y_continuous(breaks = NULL) +
-    scale_color_gradient2(limits = quantile(plot_dat_m$sen, c(0.05,0.95)),
+    scale_color_gradient2(limits = c(scale_lims$lim1, scale_lims$lim2),
                           oob = scales::squish,
                           # high = 'blue',
                           high = "#4575b4",
                           mid = "#ffffcf",
                           low = "#d73027",
                           # low = 'red',
-                          name = 'Sen\'s Slope') +
+                          name = 'Kendall\'s \u03c4') +
     scale_shape_manual(limits = c(T,F), values = c(19,21), guide = NULL) +
     ggtitle(paste(labelinator(m, pred_labels),'Trends')) +
     theme(panel.border = element_blank(),
